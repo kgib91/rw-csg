@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFrameworks>net8.0;net9.0</TargetFrameworks>
@@ -9,5 +9,12 @@
          /p:Optimize=false remains available for instruction-level debugging. -->
     <Optimize>true</Optimize>
   </PropertyGroup>
+
+
+  <ItemGroup>
+    <!-- Opt-in namespace logging; handlers skip disabled diagnostic interpolation. -->
+    <Using Include="RW.Diagnostics.DiagnosticConsole" Alias="Console" />
+    <ProjectReference Include="../RW.Diagnostics/RW.Diagnostics.csproj" />
+  </ItemGroup>
 
 </Project>
