@@ -61,7 +61,8 @@ public readonly record struct SparseSdfRaymarchRenderRequest(
     Vector3 LocalLightDirection,
     int Width,
     int Height,
-    SparseSdfRaymarchDebugView DebugView = SparseSdfRaymarchDebugView.Shaded);
+    SparseSdfRaymarchDebugView DebugView = SparseSdfRaymarchDebugView.Shaded,
+    StockAppearance? Appearance = null);
 
 /// <summary>Details of the most recent full sparse-volume texture upload.</summary>
 public readonly record struct SparseSdfRaymarchUploadInfo(
@@ -84,7 +85,7 @@ public readonly record struct SparseSdfRaymarchUpdateInfo(
 /// brick indirection texture, and coarse SDF, then raymarches the field into the caller's current
 /// framebuffer. It does not own a window, camera, framebuffer, or UI framework.
 /// </summary>
-public sealed class SparseSdfRaymarchRenderer : IDisposable
+public sealed partial class SparseSdfRaymarchRenderer : IDisposable
 {
     private const int R16f = 0x822D;
     private const int HalfFloat = 0x140B;
@@ -380,10 +381,12 @@ public sealed class SparseSdfRaymarchRenderer : IDisposable
         _gl.ActiveTexture(TextureUnit.Texture2);
         _gl.BindTexture(TextureTarget.Texture3D, _coarseTexture);
         _gl.Uniform1(_coarseLocation, 2);
+        BindAppearance(request.Appearance);
 
         _gl.BindVertexArray(_vao);
         _gl.DrawArrays(PrimitiveType.Triangles, 0, 6);
         _gl.BindVertexArray(0);
+        UnbindAppearance();
 
         _gl.ActiveTexture(TextureUnit.Texture2);
         _gl.BindTexture(TextureTarget.Texture3D, 0);
@@ -405,6 +408,7 @@ public sealed class SparseSdfRaymarchRenderer : IDisposable
         _gl.DeleteTexture(_atlasTexture);
         _gl.DeleteTexture(_indirectionTexture);
         _gl.DeleteTexture(_coarseTexture);
+        DisposeAppearance();
 
         _program = 0;
         _vbo = 0;
@@ -731,6 +735,7 @@ public sealed class SparseSdfRaymarchRenderer : IDisposable
         _atlasTexelsLocation = _gl.GetUniformLocation(_program, "uAtlasTexels");
         _resolutionLocation = _gl.GetUniformLocation(_program, "uResolution");
         _debugViewLocation = _gl.GetUniformLocation(_program, "uDebugView");
+        InitializeAppearance();
     }
 
     private uint CreateProgram(string vertexSource, string fragmentSource)
@@ -801,6 +806,8 @@ uniform mat4 uWorldToVolume;
 uniform vec4 uMaterialColor;
 uniform vec3 uLightDirection;
 uniform vec3 uStock;
+""" + AppearanceShader + """
+
 uniform vec3 uVolume;
 uniform float uVoxel;
 uniform float uBand;
@@ -1244,7 +1251,8 @@ void main()
         // perpendicular recess. The face can lie behind the near plane.
         float recess = (hitT - stockEntry) * abs(direction[entryAxis]);
         float fraction = atStockEntry ? 0.0 : clamp(recess / uStock[entryAxis], 0.0, 1.0);
-        color = uMaterialColor.rgb * (ambient + diffuse * diffuse) * (1.0 - 0.35 * sqrt(fraction));
+        vec3 substrate = stockAppearance(hitPoint, normal);
+        color = substrate * (ambient + diffuse * diffuse) * (1.0 - 0.35 * sqrt(fraction));
     }
 
     vec3 worldHitPoint = (uVolumeToWorld * vec4(hitPoint, 1.0)).xyz;

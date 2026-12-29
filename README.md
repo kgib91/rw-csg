@@ -160,6 +160,56 @@ var profile = new ToolProfile(
 
 For a ready-made undercut profile, use `ToolProfile.TSlotCutter(...)`.
 
+### Render laminated stock and apply finishes
+
+`StockAppearance` describes a bottom-up stack of `StockLayer` records in physical
+millimetres. A thinner blank compresses the stack proportionally. A thicker blank
+repeats it. Each ply projects its broad, long-edge and end-grain images in local
+XY, XZ and YZ, with a quarter-turn applied to both coordinates and normals when
+requested. The side and end images default to the broad image and then the base
+color. The optional appearance on `SparseSdfRaymarchRenderRequest` leaves the
+legacy material color and depth path intact when omitted.
+
+```csharp
+// Capture between stamp batches. Physical dimensions exclude grid padding.
+var visible = new Vector3(widthMm, depthMm, thicknessMm);
+var painted = StockSurface.Capture(volume, visible);
+painted.Apply(new SurfaceCoat(new Vector3(.1f, .2f, .7f), 1, SurfaceScope.Top));
+
+// Stamp more cuts in the same volume here.
+var cut = StockSurface.Capture(volume, visible, painted);
+cut.Apply(new SurfaceCoat(new Vector3(.4f, .2f, .1f), .35f,
+    SurfaceScope.All, ExposedOnly: true));
+var appearance = new StockAppearance(layers, cut.ToFinishMap());
+renderer.Render(request with { Appearance = appearance });
+```
+
+In a selection tool, call `TryPick` while the captured volume still represents that
+step. Its ray and `SurfaceAnchor` use part coordinates. The surface graph joins
+neighboring grid-edge crossings across locally smooth contours. A 45-degree
+crease separates components. `Includes` adds components to a directional preset
+and `Excludes` removes them. Use `Manual` for an empty starting set. The component
+ID is local to the capture. Persist the anchor and compare `Fingerprint` at the
+same pitch to detect changed geometry. An unresolved selection makes `Apply`
+return false and leaves the previous finish untouched. `Copy` forks that state for
+interactive preview. `ToFinishMap(highlights)` displays selected faces.
+
+A later cut retains a finish only where the original directed crossing survives.
+`AfterCuts` updates the display map without rebuilding the component graph.
+Capture at a consistent pitch across a part's history. The default pitch follows
+the volume, bounded by the surface and index budgets. Features below that pitch
+may not be selectable. Keep immutable render inputs by reference across frames
+to reuse texture uploads.
+
+`SurfaceFinishMap.Encode()` serializes the GPU lookup as little-endian RWF1 words.
+The header stores the magic, three cell counts, palette count, block directory
+offset and two reserved zeros. RGBA8 entries store the latest tint and strength,
+with zero reserved for bare wood. A 4³ block stores six pairs of occupancy masks
+and absolute sample offsets for its 192 positive-axis edges. Each occupied edge
+stores the crossing fraction in bits 0–7, outward sign in bit 8, interactive
+highlight in bit 9, and palette index in the remaining bits. Sample using physical
+stock coordinates. No staging volume or picking state is required for display.
+
 ### Extract a Mesh
 
 Mesh extraction returns vertices, normals, and triangle indices. Clone the volume first when the live instance may continue changing.
@@ -203,7 +253,7 @@ The suite also includes focused stamping, path-index, rebake, upload, seam, raym
 - Fine SDF values are stored as `Half` but computed as `float`; all stored distances remain physical millimeters.
 - Long cutting moves should pass through `PathSource.BuildCuttingSegments` before live stamping.
 - Mesh export and other long-running reads should operate on an immutable clone while carving continues.
-- Correctness and performance gates currently live in the opt-in benchmark suite rather than a separate test project.
+- Run `dotnet test RW.CSG.Tests -c Release` for material, coating and surface tests. The opt-in benchmark suite covers geometry and performance.
 
 ## Related Problems
 
