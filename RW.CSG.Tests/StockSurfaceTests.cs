@@ -188,6 +188,22 @@ public class StockSurfaceTests
     }
 
     [Fact]
+    public void CutsAtTheSamePlyInterfaceExposeTheRemainingSideOfTheStack()
+    {
+        var wood = new StockAppearance([new(1, Red, false, 10), new(2, Green, false, 10)]);
+        Vector3 At(float z, Vector3 normal, float height = 6) =>
+            wood.Sample(new(2, 2, z), normal, new(4, 4, height), Vector3.Zero);
+        Assert.Equal(Red, At(0, -Vector3.UnitZ));
+        Assert.Equal(Red, At(1, Vector3.UnitZ));
+        Assert.Equal(Green, At(1, -Vector3.UnitZ));
+        Assert.Equal(Green, At(3, Vector3.UnitZ));
+        Assert.Equal(Red, At(3, -Vector3.UnitZ));
+        Assert.Equal(Green, At(6, Vector3.UnitZ));
+        Assert.Equal(Red, At(.5f, Vector3.UnitZ, 1.5f));
+        Assert.Equal(Green, At(.5f, -Vector3.UnitZ, 1.5f));
+    }
+
+    [Fact]
     public void TextureProjectionOrientationFallbackAndLayerRepetition()
     {
         StockTexture Pixel(byte r, byte g, byte b) => new(1, 1, [r, g, b, 255]);

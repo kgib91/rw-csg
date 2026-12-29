@@ -48,7 +48,7 @@ public sealed record StockAppearance(IReadOnlyList<StockLayer> Layers, SurfaceFi
         Vector3 color = fallback;
         if (Layers.Count > 0)
         {
-            StockLayer layer = LayerAt(point.Z, stockSize.Z);
+            StockLayer layer = LayerAt(point.Z, stockSize.Z, normal.Z);
             Vector3 p = point;
             Vector3 n = normal;
             if (layer.Rotate90)
@@ -70,7 +70,7 @@ public sealed record StockAppearance(IReadOnlyList<StockLayer> Layers, SurfaceFi
         return Vector3.Lerp(color, new Vector3(coat.X, coat.Y, coat.Z), coat.W);
     }
 
-    public StockLayer LayerAt(float z, float height)
+    public StockLayer LayerAt(float z, float height, float normalZ = 1)
     {
         if (Layers.Count == 0) throw new InvalidOperationException("No layers supplied.");
         float sum = 0;
@@ -81,12 +81,16 @@ public sealed record StockAppearance(IReadOnlyList<StockLayer> Layers, SurfaceFi
         }
         float depth = Math.Clamp(z, 0, height);
         if (height < sum) depth = depth / height * sum;
-        depth %= sum;
-        if (depth == 0 && z > 0) return Layers[^1];
+        // Use half-open intervals facing into the solid. An underside exposes
+        // the ply above an interface, an upward-facing pocket the ply below.
+        bool underside = normalZ < 0;
+        float cycle = underside || depth == 0 ? MathF.Floor(depth / sum) : MathF.Ceiling(depth / sum) - 1;
+        depth -= cycle * sum;
+        float edge = 0;
         foreach (StockLayer layer in Layers)
         {
-            depth -= layer.Thickness;
-            if (depth <= 0) return layer;
+            edge += layer.Thickness;
+            if (depth < edge || (!underside && depth == edge)) return layer;
         }
         return Layers[^1];
     }

@@ -183,11 +183,13 @@ vec3 substrateAt(vec3 p, vec3 n)
     if (uLayerCount == 0) return uMaterialColor.rgb;
     float total = texelFetch(uLayers, ivec2(0, uLayerCount - 1), 0).x;
     float z = clamp(p.z, 0.0, uStock.z);
-    float depth = mod(uStock.z < total ? z / uStock.z * total : z, total);
-    if (depth == 0.0 && z > 0.0) depth = total;
+    if (uStock.z < total) z = z / uStock.z * total;
+    bool underside = n.z < 0.0;
+    float cycle = underside || z == 0.0 ? floor(z / total) : ceil(z / total) - 1.0;
+    float depth = z - cycle * total;
     int layer = 0;
     vec3 info = texelFetch(uLayers, ivec2(0, layer), 0).xyz;
-    while (depth > info.x && layer < uLayerCount - 1)
+    while (layer < uLayerCount - 1 && (depth > info.x || (underside && depth == info.x)))
     {
         layer++;
         info = texelFetch(uLayers, ivec2(0, layer), 0).xyz;
