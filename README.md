@@ -92,6 +92,10 @@ Each cutting segment contributes a swept-tool signed-distance field. Subtraction
 
 The renderer mirrors mixed bricks into a bordered 3D texture atlas and uses an indirection texture to distinguish solid, air, and allocated bricks. Render cost therefore follows pixels and ray steps rather than total toolpath history.
 
+The shaded view in `RW.CSG.Rendering` matches the WebGPU viewer's matte stock lighting. A squared diffuse term brightens slopes facing the light without adding specular glare. Recesses darken according to their perpendicular distance below the original stock face through which they are viewed. That distance is divided by the blank dimension along the same axis. A square-root curve distinguishes shallow cuts and limits darkening to 35% at full depth.
+
+Local ambient occlusion adds contrast in grooves and corners. Six probes sample material around each cut surface, projected onto its tangent plane at a radius of 2.5 voxels and lifted 0.2 voxel above the hit. Nearby walls reduce ambient light. Shading leaves surface depth and diagnostic views unchanged.
+
 ## Usage
 
 ### Stamp Material Removal

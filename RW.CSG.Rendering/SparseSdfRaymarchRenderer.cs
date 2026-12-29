@@ -882,6 +882,32 @@ float fieldAt(vec3 p)
     return max(rawFieldAt(p), stockAt(p));
 }
 
+// Overlapping cutter sweeps can underestimate air clearance above a flat.
+// Measure only solid material inside the stock, fading over one voxel.
+float blockage(vec3 p)
+{
+    return smoothstep(0.0, uVoxel, -fieldAt(p));
+}
+
+float occlusion(vec3 p, vec3 normal)
+{
+    // Match the WebGPU viewer. Lift the probe plane slightly off the hit
+    // to avoid self-occlusion, then project all six stock axes onto it.
+    vec3 center = p + 0.2 * uVoxel * normal;
+    vec3 r = vec3(2.5 * uVoxel, 0.0, 0.0);
+    vec3 along = normal * r.x;
+    vec3 x = r.xyz - along * normal.x;
+    vec3 y = r.yxz - along * normal.y;
+    vec3 z = r.yzx - along * normal.z;
+    vec3 coverage = vec3(
+        blockage(center + x) + blockage(center - x),
+        blockage(center + y) + blockage(center - y),
+        blockage(center + z) + blockage(center - z));
+    // Squared projected unit lengths sum to four across both signs,
+    // smoothly suppressing probes parallel to the surface normal.
+    return 0.25 * dot(coverage, vec3(1.0) - normal * normal);
+}
+
 // A forced minimum ray step can cross an entire thin surface at a grazing angle.
 // The stored field is trilinear within each voxel cell, hence cubic along a ray.
 // Split the short step at voxel planes and inspect its derivative extrema before
@@ -993,7 +1019,7 @@ vec3 heatColor(float value)
         1.5 - abs(4.0 * x - 1.0)), 0.0, 1.0);
 }
 
-bool intersectBox(vec3 origin, vec3 direction, vec3 bounds, out float t0, out float t1)
+bool intersectBox(vec3 origin, vec3 direction, vec3 bounds, out float t0, out float t1, out int entryAxis)
 {
     vec3 safeDirection = vec3(
         abs(direction.x) < 1e-6 ? (direction.x < 0.0 ? -1e-6 : 1e-6) : direction.x,
@@ -1006,6 +1032,8 @@ bool intersectBox(vec3 origin, vec3 direction, vec3 bounds, out float t0, out fl
     vec3 farPlane = max(ta, tb);
     t0 = max(max(nearPlane.x, nearPlane.y), nearPlane.z);
     t1 = min(min(farPlane.x, farPlane.y), farPlane.z);
+    // Pick one face even at an exact edge or corner, in X, Y, Z order.
+    entryAxis = t0 == nearPlane.x ? 0 : (t0 == nearPlane.y ? 1 : 2);
     return t0 < t1;
 }
 
@@ -1026,7 +1054,8 @@ void main()
 
     float stockEntry;
     float stockExit;
-    if (!intersectBox(origin, direction, uStock, stockEntry, stockExit))
+    int entryAxis;
+    if (!intersectBox(origin, direction, uStock, stockEntry, stockExit, entryAxis))
         discard;
 
     float traceT = max(stockEntry, 0.0) + 0.0001;
@@ -1207,10 +1236,15 @@ void main()
     else
     {
         vec3 light = normalize(uLightDirection);
-        vec3 viewDirection = normalize(-direction);
         float diffuse = max(dot(normal, light), 0.0);
-        float specular = pow(max(dot(normal, normalize(light + viewDirection)), 0.0), 28.0);
-        color = uMaterialColor.rgb * (0.30 + 0.70 * diffuse) + vec3(0.18) * specular;
+        // Entry hits (including uniform solid bricks) are exposed stock faces.
+        float ao = atStockEntry ? 0.0 : occlusion(hitPoint, normal);
+        float ambient = 0.30 * (1.0 - 0.60 * ao);
+        // Project onto the original face normal so oblique rays measure
+        // perpendicular recess. The face can lie behind the near plane.
+        float recess = (hitT - stockEntry) * abs(direction[entryAxis]);
+        float fraction = atStockEntry ? 0.0 : clamp(recess / uStock[entryAxis], 0.0, 1.0);
+        color = uMaterialColor.rgb * (ambient + diffuse * diffuse) * (1.0 - 0.35 * sqrt(fraction));
     }
 
     vec3 worldHitPoint = (uVolumeToWorld * vec4(hitPoint, 1.0)).xyz;
