@@ -194,6 +194,12 @@ same pitch to detect changed geometry. An unresolved selection makes `Apply`
 return false and leaves the previous finish untouched. `Copy` forks that state for
 interactive preview. `ToFinishMap(highlights)` displays selected faces.
 
+`Apply(coat, out double areaMm2)` measures the selected surface at that step.
+Each grid crossing contributes its projected cell area weighted by the absolute
+normal component along the edge. The three directions together account for
+curved surfaces and vertical walls at the capture resolution. Check the return
+value to distinguish a resolved zero-area mask from an invalid selection.
+
 A later cut retains a finish only where the original directed crossing survives.
 `AfterCuts` updates the display map without rebuilding the component graph.
 Capture at a consistent pitch across a part's history. The default pitch follows

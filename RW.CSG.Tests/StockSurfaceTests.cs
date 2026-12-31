@@ -46,6 +46,12 @@ public class StockSurfaceTests
         }
         Assert.False(surface.TryPick(new(-1, 0, 1), -Red, out _));
         Assert.False(surface.TryResolve(new(new(8, 8, 8), Blue), out _));
+        Assert.True(surface.Apply(new(Red, 1, SurfaceScope.Top), out double front));
+        Assert.Equal((double)size.X * size.Y, front, 8);
+        Assert.True(surface.Apply(new(Blue, 1, SurfaceScope.All, ExposedOnly: true), out double remaining));
+        Assert.Equal(front + 2 * ((double)size.X + size.Y) * size.Z, remaining, 8);
+        Assert.True(surface.Apply(new(Green, 1, SurfaceScope.All, ExposedOnly: true), out double empty));
+        Assert.Equal(0, empty);
     }
 
     [Fact]
@@ -54,7 +60,8 @@ public class StockSurfaceTests
         var surface = StockSurface.Capture(Blank(), Size);
         var west = Pick(surface, new(-5, 8, 4), Red);
         var bottom = Pick(surface, new(8, 8, -1), Blue);
-        Assert.True(surface.Apply(new(Green, 1, SurfaceScope.Sides, Includes: [bottom], Excludes: [west])));
+        Assert.True(surface.Apply(new(Green, 1, SurfaceScope.Sides, Includes: [bottom], Excludes: [west]), out double area));
+        Assert.Equal(3 * 16 * 8 + 16 * 16, area);
         var map = surface.ToFinishMap([west]);
         var decoded = SurfaceFinishMap.Decode(map.Encode());
         Assert.True(decoded.IsHighlighted(west.Point, west.Normal, Size));
@@ -66,6 +73,28 @@ public class StockSurfaceTests
         var malformed = map.Encode();
         malformed[^1] = 255;
         Assert.Throws<InvalidDataException>(() => SurfaceFinishMap.Decode(malformed));
+    }
+
+    [Fact]
+    public void EditableFinishKeepsEqualColorsDistinctAndTransfersOnlyUntouchedSurfaces()
+    {
+        var volume = Blank();
+        var surface = StockSurface.Capture(volume, Size);
+        Assert.True(surface.Apply(new(Red, 1, SurfaceScope.Top)));
+        Assert.True(surface.Apply(new(Blue, 1, SurfaceScope.Sides)));
+        Assert.True(surface.Apply(new(Blue, 1, SurfaceScope.Top | SurfaceScope.Bottom), replaceable: true));
+        Plunge(volume, 2);
+        var saved = surface.AfterCuts(volume);
+        // Original blue side, blue over red and blue over bare are three
+        // different palette entries, despite their identical displayed color.
+        Assert.Equal(4, saved.PaletteCount);
+        Assert.Equal(2, saved.Undercoats.Count);
+        Assert.Contains(0xFF0000FFu, saved.Undercoats.Values);
+        Assert.Contains(0u, saved.Undercoats.Values);
+        Assert.Equal(Vector4.Zero, saved.Sample(Top - 2 * Blue, Blue, Size));
+        Assert.Equal(saved.Encode(), SurfaceFinishMap.Decode(saved.Encode()).Encode());
+        Assert.True(surface.Apply(new(Green, 1, SurfaceScope.All, true), replaceable: true));
+        Assert.DoesNotContain(0xFFFF0000u, surface.ToFinishMap().Undercoats.Values);
     }
 
     [Fact]
@@ -116,7 +145,9 @@ public class StockSurfaceTests
         Assert.NotEqual(id, Face(surface, floor));
         Assert.NotEqual(id, Face(surface, Pick(surface, new(1, 1, 10), -Blue)));
         var copy = surface.Copy();
-        Assert.True(copy.Apply(new(Blue, 1, SurfaceScope.Manual, Includes: [wall])));
+        Assert.True(copy.Apply(new(Blue, 1, SurfaceScope.Manual, Includes: [wall]), out double area));
+        double cylinderWall = 2 * Math.PI * 3 * 4;
+        Assert.InRange(area, cylinderWall * .95, cylinderWall * 1.05);
         Assert.True(surface.ToFinishMap().IsEmpty);
         Assert.Equal(new Vector4(Blue, 1), copy.ToFinishMap().Sample(wall.Point, wall.Normal, Size));
         Assert.Equal(Vector4.Zero, copy.ToFinishMap().Sample(floor.Point, floor.Normal, Size));
@@ -168,6 +199,10 @@ public class StockSurfaceTests
             Assert.Equal(floor, Face(surface, slope));
         }
         Assert.NotEqual(floor, Face(surface, Pick(surface, new(1, 1, 9), -Blue)));
+        var bowl = Pick(surface, Top + Blue, -Blue);
+        Assert.True(surface.Apply(new(Red, 1, SurfaceScope.Manual, Includes: [bowl]), out double area));
+        double hemisphere = 2 * Math.PI * 4 * 4;
+        Assert.InRange(area, hemisphere * .95, hemisphere * 1.05);
     }
 
     [Fact]

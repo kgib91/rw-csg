@@ -49,6 +49,9 @@ public sealed partial class StockSurface
         public readonly Vector3 Normal = normal;
         public int Face = face;
         public uint Paint = paint;
+        // Null means this sample is outside the replaceable coating. Zero
+        // represents a targeted sample whose previous surface was uncoated.
+        public uint? Undercoat;
         public readonly bool Positive => Normal[Edge.Axis] > 0;
         public readonly Vector3 GridPoint => Edge.Start + AxisVector(Edge.Axis) * Fraction;
     }
@@ -125,8 +128,16 @@ public sealed partial class StockSurface
     /// Apply one coating in place. An ambiguous selection fails atomically, with its
     /// anchors reported in Unresolved. Includes extend the preset and exclusions win.
     /// </summary>
-    public bool Apply(SurfaceCoat coat)
+    public bool Apply(SurfaceCoat coat, bool replaceable = false) =>
+        Apply(coat, out _, replaceable);
+
+    /// <summary>
+    /// Measure the surface selected at application time, including material that
+    /// may later be covered or cut away. Resolution follows the stock sampling grid.
+    /// </summary>
+    public bool Apply(SurfaceCoat coat, out double areaMm2, bool replaceable = false)
     {
+        areaMm2 = 0;
         ArgumentNullException.ThrowIfNull(coat);
         if (!Finite(coat.Color) || !float.IsFinite(coat.Strength))
             throw new ArgumentOutOfRangeException(nameof(coat));
@@ -135,13 +146,25 @@ public sealed partial class StockSurface
         HashSet<int> exclude = Resolve(coat.Excludes);
         if (_unresolved.Count > 0) return false;
 
+        // A patch dA projects |n_i| dA onto the grid perpendicular to axis i.
+        // Weight each crossing by |n_i| again so the three grids contribute
+        // (nx² + ny² + nz²) dA = dA, including inclined cuts and vertical walls.
+        Span<double> weighted = stackalloc double[3];
+        weighted.Clear();
         uint paint = EncodeColor(coat.Color, coat.Strength);
         foreach (ref Crossing sample in CollectionsMarshal.AsSpan(_crossings))
         {
             if (coat.ExposedOnly && sample.Paint != 0 || exclude.Contains(sample.Face)) continue;
             if (include.Contains(sample.Face) || (coat.Scope & Classify(sample.Normal)) != 0)
+            {
+                int axis = sample.Edge.Axis;
+                weighted[axis] += Math.Abs(sample.Normal[axis]);
+                sample.Undercoat = replaceable ? sample.Paint : null;
                 sample.Paint = paint;
+            }
         }
+        double dx = (double)_size.X / _nx, dy = (double)_size.Y / _ny, dz = (double)_size.Z / _nz;
+        areaMm2 = weighted[0] * dy * dz + weighted[1] * dx * dz + weighted[2] * dx * dy;
         return true;
     }
 
@@ -303,11 +326,15 @@ public sealed partial class StockSurface
         void Add(Edge edge, float fraction, Vector3 normal, bool original)
         {
             uint color = 0;
+            uint? undercoat = null;
             if (previous != null && previous._index.TryGetValue(edge, out int id))
             {
                 ref readonly Crossing old = ref CollectionsMarshal.AsSpan(previous._crossings)[id];
                 if (old.Fraction == fraction && old.Positive == (normal[edge.Axis] > 0))
+                {
                     color = old.Paint;
+                    undercoat = old.Undercoat;
+                }
             }
 
             if (!forDisplay)
@@ -316,7 +343,7 @@ public sealed partial class StockSurface
                 if (!original)
                     normal = CrossingNormal(volume, Position(edge.Start + AxisVector(edge.Axis) * fraction), normal);
             }
-            _crossings.Add(new Crossing(edge, fraction, normal, _crossings.Count, color));
+            _crossings.Add(new Crossing(edge, fraction, normal, _crossings.Count, color) { Undercoat = undercoat });
         }
     }
 }

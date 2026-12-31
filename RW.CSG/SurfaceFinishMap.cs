@@ -20,6 +20,9 @@ public sealed class SurfaceFinishMap
     public ReadOnlyMemory<uint> Words => _words;
     public Vector3 GridSize => new(_words[1], _words[2], _words[3]);
     public int PaletteCount => (int)_words[4];
+    /// <summary>Editable palette index to prior RGBA, exported separately from
+    /// RWF1 so existing readers can still render the original appearance.</summary>
+    public IReadOnlyDictionary<uint, uint> Undercoats { get; private init; } = new Dictionary<uint, uint>();
     public bool IsEmpty => _words[4] == 1 && _words[6] == 0 && _words.Length == Header + 2;
     public byte[] Encode() => MemoryMarshal.AsBytes(_words.AsSpan()).ToArray();
 
@@ -63,12 +66,14 @@ public sealed class SurfaceFinishMap
     {
         // A 4³ block has 192 possible positive-axis edges. Store six occupancy
         // masks and prefix offsets, followed by just the occupied crossings.
-        Dictionary<uint, uint> palette = new() { [0] = 0 };
+        // Identical colors on different instructions must remain independently
+        // selectable. Include their previous finish in the palette key.
+        Dictionary<(uint Paint, uint? Undercoat), uint> palette = new() { [(0, null)] = 0 };
         int bx = Blocks(nx), by = Blocks(ny);
         var directory = new int[checked(bx * by * Blocks(nz))];
         foreach (ref readonly var s in samples)
         {
-            palette.TryAdd(s.Paint, (uint)palette.Count);
+            palette.TryAdd((s.Paint, s.Undercoat), (uint)palette.Count);
             var e = s.Edge;
             directory[Block(e.X, e.Y, e.Z, bx, by)] = 1;
         }
@@ -91,7 +96,12 @@ public sealed class SurfaceFinishMap
         words[3] = (uint)nz;
         words[4] = (uint)palette.Count;
         words[5] = (uint)start;
-        foreach (var (paint, id) in palette) words[Header + id] = paint;
+        var undercoats = new Dictionary<uint, uint>();
+        foreach (var (color, id) in palette)
+        {
+            words[Header + id] = color.Paint;
+            if (color.Undercoat is uint prior) undercoats[id] = prior;
+        }
         for (int i = 0; i < directory.Length; i++) words[start + i] = (uint)directory[i];
 
         foreach (ref readonly var s in samples)
@@ -114,10 +124,10 @@ public sealed class SurfaceFinishMap
             int pair = directory[Block(e.X, e.Y, e.Z, bx, by)] + 2 * (slot / 32);
             uint bit = 1u << (slot % 32);
             int index = (int)words[pair + 1] + BitOperations.PopCount(words[pair] & (bit - 1));
-            words[index] = (palette[s.Paint] << 10) | (highlights.Contains(s.Face) ? HighlightBit : 0) |
+            words[index] = (palette[(s.Paint, s.Undercoat)] << 10) | (highlights.Contains(s.Face) ? HighlightBit : 0) |
                 (s.Positive ? 256u : 0) | (uint)MathF.Round(s.Fraction * 255);
         }
-        return new SurfaceFinishMap(words);
+        return new SurfaceFinishMap(words) { Undercoats = undercoats };
     }
 
     /// <summary>Sample RGB and tint strength in [0,1]. Bare wood has zero strength.</summary>
